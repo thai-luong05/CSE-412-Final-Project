@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Olist Dashboard</title>
+  <style>
+    body { font-family: sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; }
+    h1 { margin-bottom: 8px; }
+    nav { margin-bottom: 24px; }
+    nav button { margin-right: 8px; padding: 8px 16px; cursor: pointer; }
+    nav button.active { font-weight: bold; border-bottom: 2px solid #333; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+    input[type="text"] { padding: 8px; width: 320px; font-size: 1rem; }
+    button.search { padding: 8px 16px; font-size: 1rem; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
+    th { background: #f0f0f0; }
+    .error { color: red; margin-top: 8px; }
+    .section { margin-top: 24px; }
+    h3 { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+
+<h1>Olist E-Commerce</h1>
+
+<nav>
+  <button class="active" onclick="showTab('tracker')">Order Tracker</button>
+  <button onclick="showTab('analytics')">Analytics</button>
+</nav>
+
+<!-- ORDER TRACKER -->
+<div id="tracker" class="tab active">
+  <input type="text" id="order-input" placeholder="Enter Order ID" />
+  <button class="search" onclick="searchOrder()">Search</button>
+  <div id="order-error" class="error"></div>
+  <div id="order-result"></div>
+</div>
+
+<!-- ANALYTICS -->
+<div id="analytics" class="tab">
+  <button class="search" onclick="loadAnalytics()">Load Analytics</button>
+  <div id="analytics-result"></div>
+</div>
+
+<script>
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.getElementById(name).classList.add('active');
+    event.target.classList.add('active');
+  }
+
+  function fmt(v) { return v ?? '—'; }
+  function fmtMoney(v) { return v != null ? 'R$ ' + Number(v).toFixed(2) : '—'; }
+
+  async function searchOrder() {
+    const id = document.getElementById('order-input').value.trim();
+    document.getElementById('order-error').textContent = '';
+    document.getElementById('order-result').innerHTML = '';
+    if (!id) return;
+
+    const res = await fetch('/api/orders/' + encodeURIComponent(id));
+    if (!res.ok) {
+      document.getElementById('order-error').textContent = 'Order not found.';
+      return;
+    }
+    const { order, items, payments, reviews } = await res.json();
+
+    document.getElementById('order-result').innerHTML = `
+      <div class="section">
+        <h3>Order Info</h3>
+        <table>
+          <tr><th>Order ID</th><td>${fmt(order.order_id)}</td></tr>
+          <tr><th>Status</th><td>
+            ${fmt(order.order_status)}
+            <select id="status-select" style="margin-left:12px;padding:4px;">
+              <option value="processing">processing</option>
+              <option value="shipped">shipped</option>
+              <option value="delivered">delivered</option>
+            </select>
+            <button onclick="updateStatus('${order.order_id}')" style="margin-left:6px;padding:4px 10px;cursor:pointer;">Update</button>
+          </td></tr>
+          <tr><th>Delivery Status</th><td>${fmt(order.delivery_status)}</td></tr>
+          <tr><th>Customer City</th><td>${fmt(order.customer_city)}, ${fmt(order.customer_state)}</td></tr>
+          <tr><th>Purchased</th><td>${fmt(order.order_purchase_timestamp)}</td></tr>
+          <tr><th>Estimated Delivery</th><td>${fmt(order.order_estimated_delivery_date)}</td></tr>
+          <tr><th>Actual Delivery</th><td>${fmt(order.order_delivered_customer_date)}</td></tr>
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Items</h3>
+        <table>
+          <tr><th>#</th><th>Category</th><th>Price</th><th>Freight</th></tr>
+          ${items.map(i => `<tr>
+            <td>${i.order_item_id}</td>
+            <td>${i.product_category_name_english || i.product_category_name || '—'}</td>
+            <td>${fmtMoney(i.price)}</td>
+            <td>${fmtMoney(i.freight_value)}</td>
+          </tr>`).join('')}
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Payments</h3>
+        <table>
+          <tr><th>Type</th><th>Installments</th><th>Amount</th></tr>
+          ${payments.map(p => `<tr>
+            <td>${p.payment_type}</td>
+            <td>${p.payment_installments}x</td>
+            <td>${fmtMoney(p.payment_value)}</td>
+          </tr>`).join('')}
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Reviews</h3>
+        ${reviews.length === 0 ? '<p>No reviews.</p>' : `<table>
+          <tr><th>Score</th><th>Title</th><th>Comment</th><th>Action</th></tr>
+          ${reviews.map(r => `<tr>
+            <td>${r.review_score}/5</td>
+            <td>${r.review_comment_title || '—'}</td>
+            <td>${r.review_comment_message || '—'}</td>
+            <td><button onclick="deleteReview('${r.review_id}')">Delete</button></td>
+          </tr>`).join('')}
+        </table>`}
+
+        <h3 style="margin-top:20px;">Submit a Review</h3>
+        <div style="display:flex;flex-direction:column;gap:8px;max-width:400px;">
+          <label>Score (1-5): <input type="number" id="review-score" min="1" max="5" style="width:60px;padding:4px;" /></label>
+          <input type="text" id="review-title" placeholder="Title (optional)" style="padding:6px;" />
+          <textarea id="review-message" placeholder="Comment (optional)" style="padding:6px;height:80px;"></textarea>
+          <button class="search" onclick="submitReview('${order.order_id}')">Submit Review</button>
+          <div id="review-error" class="error"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  async function loadAnalytics() {
+    document.getElementById('analytics-result').innerHTML = 'Loading…';
+
+    const [summary, cats, sellers] = await Promise.all([
+      fetch('/api/analytics/summary').then(r => r.json()),
+      fetch('/api/analytics/revenue/by-category').then(r => r.json()),
+      fetch('/api/analytics/top-sellers').then(r => r.json()),
+    ]);
+
+    document.getElementById('analytics-result').innerHTML = `
+      <div class="section">
+        <h3>Summary</h3>
+        <table>
+          <tr><th>Total Orders</th><td>${fmt(summary.total_orders)}</td></tr>
+          <tr><th>Total Revenue</th><td>${fmtMoney(summary.total_revenue)}</td></tr>
+          <tr><th>Avg Review Score</th><td>${summary.avg_review_score ?? '—'}</td></tr>
+          <tr><th>Late Delivery Rate</th><td>${summary.late_delivery_rate_pct ?? '—'}%</td></tr>
+          <tr><th>Avg Delivery Days</th><td>${summary.avg_delivery_days ?? '—'} days</td></tr>
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Top Categories by Revenue</h3>
+        <table>
+          <tr><th>Category</th><th>Orders</th><th>Revenue</th><th>Avg Rating</th></tr>
+          ${cats.map(c => `<tr>
+            <td>${c.category || '—'}</td>
+            <td>${c.total_orders}</td>
+            <td>${fmtMoney(c.total_revenue)}</td>
+            <td>${c.avg_review_score ?? '—'}</td>
+          </tr>`).join('')}
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Top Sellers</h3>
+        <table>
+          <tr><th>Seller ID</th><th>City</th><th>State</th><th>Orders</th><th>Revenue</th><th>Late %</th></tr>
+          ${sellers.map(s => `<tr>
+            <td>${s.seller_id.slice(0,8)}…</td>
+            <td>${s.seller_city || '—'}</td>
+            <td>${s.seller_state || '—'}</td>
+            <td>${s.total_orders}</td>
+            <td>${fmtMoney(s.total_revenue)}</td>
+            <td>${s.late_delivery_rate_pct ?? '—'}%</td>
+          </tr>`).join('')}
+        </table>
+      </div>
+    `;
+  }
+
+  async function updateStatus(orderId) {
+    const status = document.getElementById('status-select').value;
+    const res = await fetch('/api/orders/' + orderId, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_status: status }),
+    });
+    if (!res.ok) { alert('Failed to update status.'); return; }
+    searchOrder();
+  }
+
+  async function submitReview(orderId) {
+    const score = parseInt(document.getElementById('review-score').value);
+    const title = document.getElementById('review-title').value.trim();
+    const message = document.getElementById('review-message').value.trim();
+    document.getElementById('review-error').textContent = '';
+    if (!score || score < 1 || score > 5) {
+      document.getElementById('review-error').textContent = 'Please enter a score between 1 and 5.';
+      return;
+    }
+    const res = await fetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_id: orderId, review_score: score, review_comment_title: title || null, review_comment_message: message || null }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      document.getElementById('review-error').textContent = 'Error: ' + err.error;
+      return;
+    }
+    searchOrder();
+  }
+
+  async function deleteReview(reviewId) {
+    if (!confirm('Delete this review?')) return;
+    const res = await fetch('/api/reviews/' + reviewId, { method: 'DELETE' });
+    if (!res.ok) { alert('Failed to delete review.'); return; }
+    searchOrder();
+  }
+
+  document.getElementById('order-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') searchOrder();
+  });
+</script>
+</body>
+</html>
